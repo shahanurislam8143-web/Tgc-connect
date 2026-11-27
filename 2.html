@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a0e27"><title>TGC Connect</title>
+<style>
+:root{--bg:#0a0e27;--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.12);--tx:#eef0ff;--mut:#9aa3d0;--g:linear-gradient(135deg,#7c3aed,#2563eb)}
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:radial-gradient(900px 500px at 10% -10%,#2a1b6e55,transparent),var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow-x:hidden;padding-top:env(safe-area-inset-top)}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:640px;margin:0 auto;padding:14px 14px 96px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px;backdrop-filter:blur(14px)}
+.btn{border:0;border-radius:12px;padding:11px 16px;background:var(--g);font-weight:600;cursor:pointer;min-height:44px}
+.btn.ghost{background:transparent;border:1px solid var(--line)}.btn.sm{padding:6px 12px;min-height:34px;font-size:13px}
+.btn:disabled{opacity:.5}
+input,select,textarea{width:100%;background:#ffffff0d;border:1px solid var(--line);border-radius:12px;padding:11px;margin:4px 0 10px}
+label{font-size:13px;color:var(--mut)}
+.av{width:42px;height:42px;border-radius:50%;background:var(--g);object-fit:cover;flex:none;display:grid;place-items:center;font-weight:700}
+.row{display:flex;gap:10px;align-items:center}.grow{flex:1;min-width:0}.mut{color:var(--mut);font-size:13px}
+h1,h2{letter-spacing:-.02em}.brand{font-size:22px;font-weight:800;background:var(--g);-webkit-background-clip:text;color:transparent}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:#0d1236ee;border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));backdrop-filter:blur(14px);z-index:5}
+nav button{background:none;border:0;color:var(--mut);padding:8px 14px;border-radius:12px;min-height:44px}nav .on{color:#fff;background:#ffffff14}
+.ov{position:fixed;inset:0;background:#000b;display:grid;place-items:center;padding:16px;z-index:20}
+.modal{max-width:380px;width:100%;text-align:center;animation:pop .35s ease}@keyframes pop{from{transform:scale(.92);opacity:0}}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1c2260;border:1px solid var(--line);padding:10px 16px;border-radius:12px;z-index:30;max-width:90%}
+.warn{border-color:#f5a62466;background:#f5a6241a}.like.on{color:#ff6b9a}
+.post-actions{display:flex;gap:8px;margin-top:8px}.post-actions button{background:none;border:0;color:var(--mut);padding:6px 8px;cursor:pointer}
+.sp{width:34px;height:34px;border:3px solid var(--line);border-top-color:#7c3aed;border-radius:50%;animation:s 1s linear infinite;margin:40px auto}@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<div id="app"><div class="sp"></div></div>
+<script type="module">
+/* ===== Firebase config (web config is public; security comes from firestore.rules) ===== */
+const firebaseConfig={apiKey:"AIzaSyBfddx188Ia99Ac3-O14rHI-EfdBWnYpnI",authDomain:"tgcollege-a2e93.firebaseapp.com",projectId:"tgcollege-a2e93",storageBucket:"tgcollege-a2e93.firebasestorage.app",messagingSenderId:"566629298674",appId:"1:566629298674:web:814fdbeefcc77939ddbb6b",measurementId:"G-9GC5NPS2JX"};
+const V="10.12.2",G=`https://www.gstatic.com/firebasejs/${V}/`;
+const {initializeApp}=await import(G+"firebase-app.js");
+const A=await import(G+"firebase-auth.js"),F=await import(G+"firebase-firestore.js");
+const app=initializeApp(firebaseConfig),auth=A.getAuth(app),db=F.getFirestore(app);
+const UPLOADS_ENABLED=false; // set true after Firebase Storage is enabled and storage.rules are deployed
+
+const $=s=>document.querySelector(s),root=$("#app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const S={user:null,me:null,view:"home",posts:[],people:[],following:new Set(),site:{},unsubs:[]};
+function toast(m){const t=document.createElement("div");t.className="toast";t.textContent=m;document.body.append(t);setTimeout(()=>t.remove(),3200)}
+const ago=t=>{if(!t?.toMillis)return"just now";const s=(Date.now()-t.toMillis())/1e3;return s<60?"just now":s<3600?Math.floor(s/60)+"m":s<86400?Math.floor(s/3600)+"h":new Date(t.toMillis()).toLocaleDateString()};
+const av=(p,n)=>p?`<img class="av" src="${esc(p)}" alt="" referrerpolicy="no-referrer">`:`<div class="av">${esc((n||"?")[0].toUpperCase())}</div>`;
+const fail=e=>{console.error(e);toast(e.code==="permission-denied"?"Not allowed. Check Firestore rules are published.":(e.message||"Something went wrong"))};
+
+/* ===== Auth ===== */
+const provider=new A.GoogleAuthProvider();provider.setCustomParameters({prompt:"select_account"});
+const webview=/; wv\)|WebView/i.test(navigator.userAgent);
+async function login(){try{webview?await A.signInWithRedirect(auth,provider):await A.signInWithPopup(auth,provider)}
+ catch(e){if(["auth/popup-blocked","auth/operation-not-supported-in-this-environment"].includes(e.code))return A.signInWithRedirect(auth,provider);
+  toast(e.code==="auth/unauthorized-domain"?"Add this domain in Firebase > Authentication > Settings > Authorized domains":e.code==="auth/popup-closed-by-user"?"Sign-in cancelled":e.message)}}
+A.getRedirectResult(auth).catch(e=>toast(e.message));
+
+/* ===== Boot ===== */
+try{const s=await F.getDoc(F.doc(db,"settings","site"));S.site=s.exists()?s.data():{}}catch(e){console.warn(e)}
+A.onAuthStateChanged(auth,async u=>{
+ S.unsubs.forEach(f=>f());S.unsubs=[];S.user=u;S.me=null;
+ if(!u)return renderLogin();
+ try{const d=await F.getDoc(F.doc(db,"users",u.uid));
+  if(!d.exists())return renderProfileForm(false);
+  S.me=d.data();
+  if(S.me.status&&S.me.status!=="active"){root.innerHTML=`<div class="wrap"><div class="card warn"><h2>Account ${esc(S.me.status)}</h2><p class="mut">Contact a TGC Connect admin.</p><br><button class="btn ghost" id="lo">Log out</button></div></div>`;$("#lo").onclick=()=>A.signOut(auth);return}
+  startData();renderShell()}catch(e){fail(e);root.innerHTML=`<div class="wrap"><div class="card warn">Could not reach Firestore. Create the database in the Firebase console and publish firestore.rules.<br><br><button class="btn" onclick="location.reload()">Retry</button></div></div>`}});
+
+function startData(){startMore();
+ S.unsubs.push(F.onSnapshot(F.query(F.collection(db,"posts"),F.orderBy("createdAt","desc"),F.limit(50)),s=>{S.posts=s.docs.map(d=>({id:d.id,...d.data()}));if(S.view==="home")renderView()},fail));
+ S.unsubs.push(F.onSnapshot(F.query(F.collection(db,"users"),F.limit(300)),s=>{S.people=s.docs.map(d=>d.data());if(S.view==="people")renderView()},fail));
+ S.unsubs.push(F.onSnapshot(F.query(F.collection(db,"follows"),F.where("followerId","==",S.user.uid)),s=>{S.following=new Set(s.docs.map(d=>d.data().followeeId));if(S.view==="people"||S.view==="profile")renderView()},fail));
+}
+
+/* ===== Welcome popup ===== */
+function welcome(){
+ const s=S.site;if(s.popupEnabled===false||(!s.popupEveryVisit&&sessionStorage.getItem("tgc_welcome")))return;
+ const o=document.createElement("div");o.className="ov";
+ o.innerHTML=`<div class="card modal"><div class="brand">TGC CONNECT</div><h2 style="margin:8px 0">Welcome to TGC Connect ❤️</h2>
+ <p class="mut">Join our college community and stay connected with your classmates, friends, and campus memories.</p><br>
+ ${s.adminName?`<div class="row" style="justify-content:center;margin-bottom:14px">${av(s.adminPhoto,s.adminName)}<div style="text-align:left"><b>${esc(s.adminName)}</b><div class="mut">${esc(s.adminUsername||"")}</div><div class="mut">${esc(s.adminBio||"")}</div></div></div>`:""}
+ ${/^https:\/\//.test(s.adminLink||"")?`<a class="btn" style="display:block;text-decoration:none;margin-bottom:8px" href="${esc(s.adminLink)}" target="_blank" rel="noopener">Follow Admin</a>`:""}
+ <button class="btn ghost" style="width:100%" id="sk">Skip &amp; Enter</button></div>`;
+ document.body.append(o);$("#sk").onclick=()=>{sessionStorage.setItem("tgc_welcome","1");o.remove()};
+}
+
+/* ===== Login ===== */
+function renderLogin(){
+ root.innerHTML=`<div class="wrap" style="padding-top:12vh;text-align:center"><div class="brand" style="font-size:34px">TGC CONNECT</div>
+ <p class="mut">Tongi Govt College</p><h1 style="margin:22px 0 6px">Your College. Your Friends. Your Memories.</h1><br>
+ <button class="btn" id="gl" style="width:100%">Continue with Google</button>
+ <p class="mut" style="margin-top:14px">You will create your student profile after your first sign-in.</p></div>`;
+ $("#gl").onclick=login;welcome();
+}
+
+/* ===== Profile (create + edit) ===== */
+function renderProfileForm(edit){
+ const m=edit?S.me:{},u=S.user,v=k=>esc(m[k]??"");
+ root.innerHTML=`<div class="wrap"><div class="card"><h2>${edit?"Edit profile":"Create your profile"}</h2><p class="mut">One profile per Google account.</p><br>
+ <form id="pf"><label>Full name *</label><input name="fullName" required maxlength="60" value="${edit?v("fullName"):esc(u.displayName||"")}">
+ <label>Nickname</label><input name="nickname" maxlength="30" value="${v("nickname")}">
+ <label>College</label><input name="collegeName" maxlength="80" value="${edit?v("collegeName"):"Tongi Govt College"}">
+ <label>Department *</label><input name="department" required maxlength="60" value="${v("department")}">
+ <label>Class *</label><input name="className" required maxlength="40" value="${v("className")}">
+ <label>Batch *</label><input name="batch" required maxlength="20" value="${v("batch")}">
+ <label>Roll number (optional)</label><input name="roll" maxlength="20" value="${v("roll")}">
+ <label>Bio</label><textarea name="bio" rows="3" maxlength="300">${v("bio")}</textarea>
+ <label>Facebook profile URL (optional)</label><input name="facebook" type="url" placeholder="https://facebook.com/..." value="${v("facebook")}"><label>Cover photo link (optional, https image URL)</label><input name="coverURL" type="url" placeholder="https://..." value="${v("coverURL")}">
+ <p class="mut">Profile photo comes from your Google account. Custom photo and cover uploads arrive when Storage is enabled.</p><br>
+ <div class="row"><button class="btn grow" id="sv">${edit?"Save changes":"Create profile"}</button>${edit?'<button type="button" class="btn ghost" id="cn">Cancel</button>':'<button type="button" class="btn ghost" id="lo">Log out</button>'}</div></form></div></div>`;
+ if(edit)$("#cn").onclick=renderShell;else $("#lo").onclick=()=>A.signOut(auth);
+ $("#pf").onsubmit=async e=>{e.preventDefault();const b=$("#sv");b.disabled=true;
+  const d=Object.fromEntries(new FormData(e.target));
+  for(const k in d)d[k]=d[k].trim();
+  if((d.facebook&&!/^https:\/\//.test(d.facebook))||(d.coverURL&&!/^https:\/\//.test(d.coverURL))){toast("Links must start with https://");b.disabled=false;return}
+  try{
+   if(edit){await F.updateDoc(F.doc(db,"users",u.uid),{...d,updatedAt:F.serverTimestamp()});S.me={...S.me,...d};toast("Profile saved")}
+   else{const ref=F.doc(db,"users",u.uid);if((await F.getDoc(ref)).exists()){toast("Profile already exists");return location.reload()}
+    const p={uid:u.uid,...d,photoURL:u.photoURL||"",status:"active",createdAt:F.serverTimestamp()};
+    await F.setDoc(ref,p);S.me=p;startData();toast("Welcome to TGC Connect!")}
+   renderShell()}catch(x){fail(x);b.disabled=false}};
+}
+
+function viewHome(el){
+ const uid=S.user.uid;
+ el.innerHTML=`<div class="card"><textarea id="pt" rows="3" maxlength="2000" placeholder="Share something with your college..."></textarea>
+ <div class="row"><span class="mut grow">${UPLOADS_ENABLED?"":"📷 Photo &amp; video uploads are temporarily unavailable."}</span><button class="btn" id="pb">Post</button></div></div>
+ ${S.posts.length?S.posts.map(p=>`<div class="card" data-id="${p.id}"><div class="row"><span data-p="${p.authorId}" style="cursor:pointer">${av(p.authorPhoto,p.authorName)}</span><div class="grow"><b data-p="${p.authorId}" style="cursor:pointer">${esc(p.authorName)}</b><div class="mut">${p.authorBatch?"Batch "+esc(p.authorBatch)+" · ":""}${ago(p.createdAt)}${p.editedAt?" · edited":""}</div></div></div>
+ <p style="margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.text)}</p>
+ <div class="post-actions"><button class="like ${(p.likes||[]).includes(uid)?"on":""}" data-a="like">${(p.likes||[]).includes(uid)?"♥":"♡"} ${(p.likes||[]).length}</button>
+ <button data-x="c">💬 Comment</button><button data-x="s">↗ Share</button><button data-a="copy">🔗 Copy</button><button data-x="r">⚑ Report</button>${p.authorId===uid?'<button data-a="edit">✏️ Edit</button>':""}${p.authorId===uid||S.admin?'<button data-a="del">🗑 Delete</button>':""}</div></div>`).join(""):'<div class="card mut" style="text-align:center">No posts yet. Be the first to post.</div>'}`;
+ $("#pb").onclick=async()=>{const t=$("#pt").value.trim();if(!t)return toast("Write something first");$("#pb").disabled=true;
+  try{await F.addDoc(F.collection(db,"posts"),{authorId:uid,authorName:S.me.fullName,authorPhoto:S.me.photoURL||"",authorBatch:S.me.batch||"",text:t,likes:[],createdAt:F.serverTimestamp()});$("#pt").value=""}catch(e){fail(e)}$("#pb").disabled=false};
+ el.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
+  const id=b.closest("[data-id]").dataset.id,p=S.posts.find(x=>x.id===id),ref=F.doc(db,"posts",id);
+  try{if(b.dataset.a==="like"){const had=(p.likes||[]).includes(uid);await F.updateDoc(ref,{likes:had?F.arrayRemove(uid):F.arrayUnion(uid)});if(!had)notify(p.authorId,"like","liked your post")}
+   if(b.dataset.a==="copy"){await navigator.clipboard.writeText(location.href.split("#")[0]+"#post-"+id);toast("Link copied")}
+   if(b.dataset.a==="edit"){const t=prompt("Edit post",p.text);if(t&&t.trim()){await F.updateDoc(ref,{text:t.trim(),editedAt:F.serverTimestamp()})}}
+   if(b.dataset.a==="del"&&confirm("Delete this post permanently?"))await F.deleteDoc(ref)}catch(e){fail(e)}});
+}
+
+function viewPeople(el){
+ const uid=S.user.uid;
+ el.innerHTML=`<input id="q" placeholder="Search name, nickname, or batch"><input id="dq" placeholder="Filter by department"><div id="pl"></div>`;
+ const draw=()=>{const q=$("#q").value.toLowerCase();
+  const l=S.people.filter(p=>p.uid!==uid&&p.status!=="banned"&&[p.fullName,p.nickname,p.batch,p.department].join(" ").toLowerCase().includes(q)&&(p.department||"").toLowerCase().includes($("#dq").value.toLowerCase()));
+  $("#pl").innerHTML=l.length?l.map(p=>`<div class="card row"><span data-p="${p.uid}" style="cursor:pointer">${av(p.photoURL,p.fullName)}</span><div class="grow"><b data-p="${p.uid}" style="cursor:pointer">${esc(p.fullName)}</b> <span class="mut">${esc(p.nickname||"")}</span><div class="mut">${esc(p.department)} · Batch ${esc(p.batch)}</div></div>
+  <div><button class="btn sm ${S.following.has(p.uid)?"ghost":""}" data-u="${p.uid}">${S.following.has(p.uid)?"Following":"Follow"}</button><br><button class="btn sm ghost" style="margin-top:4px" data-m="${p.uid}">Message</button></div></div>`).join(""):'<div class="card mut" style="text-align:center">No other members yet. Invite your classmates to join.</div>';
+  $("#pl").querySelectorAll("[data-u]").forEach(b=>b.onclick=async()=>{const t=b.dataset.u,ref=F.doc(db,"follows",uid+"_"+t);
+   try{await toggleFollow(t)}catch(e){fail(e)}})};
+ $("#q").oninput=draw;$("#dq").oninput=draw;draw();
+}
+
+function viewMe(el){
+ const m=S.me;
+ el.innerHTML=`<div class="card"><div class="row">${av(m.photoURL,m.fullName)}<div class="grow"><h2>${esc(m.fullName)}</h2><div class="mut">${esc(m.nickname||"")}</div></div></div>
+ <p style="margin:10px 0">${esc(m.bio||"No bio yet.")}</p><div class="mut">${esc(m.collegeName)} · ${esc(m.department)} · ${esc(m.className)} · Batch ${esc(m.batch)}${m.roll?" · Roll "+esc(m.roll):""}</div>
+ ${/^https:\/\//.test(m.facebook||"")?`<p><a style="color:#8ab4ff" href="${esc(m.facebook)}" target="_blank" rel="noopener">Facebook profile</a></p>`:""}
+ <p class="mut" style="margin-top:8px">${S.people.length?"":""}Following ${S.following.size}</p></div>
+ <div class="card warn mut">Photo, cover and media uploads are temporarily unavailable until Firebase Storage is enabled.</div>
+ <div class="row"><button class="btn grow" id="ed">Edit profile</button><button class="btn ghost" id="lo">Log out</button></div><br>
+ <button class="btn ghost" id="del" style="width:100%;color:#ff8a9a">Delete my account</button>`;
+ $("#ed").onclick=()=>renderProfileForm(true);$("#lo").onclick=()=>A.signOut(auth);
+ $("#del").onclick=async()=>{if(!confirm("Delete your account and profile permanently?"))return;
+  try{await F.deleteDoc(F.doc(db,"users",S.user.uid));await A.deleteUser(S.user);toast("Account deleted")}
+  catch(e){e.code==="auth/requires-recent-login"?(toast("Please sign in again, then retry deletion"),A.signOut(auth)):fail(e)}};
+}
+/* ===== v2: navigation, portal, admin, chat, notifications, comments, gallery ===== */
+const ms=t=>t?.toMillis?t.toMillis():Date.now();
+const me=()=>S.user.uid;
+const DAYS="Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday".split(",");
+const COLL={
+ notices:{t:"Notices",a:"Notice",f:[["title","Title"],["category","Category"],["body","Details","ta"],["attachment","Attachment link (https)","url"],["important","Important notice","cb"],["pinned","Pin to top","cb"]],sort:(a,b)=>!!b.pinned-!!a.pinned||ms(b.createdAt)-ms(a.createdAt)},
+ classes:{t:"Class Routine",a:"Class",f:[["day","Day","sel:"+DAYS.join(",")],["subject","Subject"],["teacher","Teacher"],["room","Room"],["start","Start time","time"],["end","End time","time"],["department","Department"],["batch","Batch"]],sort:(a,b)=>DAYS.indexOf(a.day)-DAYS.indexOf(b.day)||(a.start||"").localeCompare(b.start||"")},
+ exams:{t:"Exam Routine",a:"Exam",f:[["exam","Exam name"],["subject","Subject"],["date","Date","date"],["time","Time"],["room","Room"]],sort:(a,b)=>(a.date||"").localeCompare(b.date||"")},
+ teachers:{t:"Teachers",a:"Teacher",f:[["name","Name"],["designation","Designation"],["department","Department"],["info","Information","ta"],["contact","Contact (optional)"],["photo","Photo link (https)","url"]],sort:(a,b)=>(a.name||"").localeCompare(b.name||"")},
+ events:{t:"Events",a:"Event",f:[["name","Event name"],["date","Date","date"],["description","Description","ta"],["photo","Photo link (https)","url"]],sort:(a,b)=>(b.date||"").localeCompare(a.date||"")},
+ holidays:{t:"Holidays",a:"Holiday",f:[["name","Holiday name"],["date","Date","date"],["description","Description","ta"]],sort:(a,b)=>(a.date||"").localeCompare(b.date||"")}};
+const SITE={t:"Welcome popup & site settings",f:[["adminName","Admin name"],["adminUsername","Admin username"],["adminBio","Admin bio","ta"],["adminPhoto","Admin photo link (https)","url"],["adminLink","Follow link: Facebook/Instagram (https)","url"],["popupEnabled","Show welcome popup","cb"],["popupEveryVisit","Show on every visit (not once per session)","cb"],["announcement","Site announcement banner"]]};
+const SKIP=["title","name","exam","subject","body","info","description","photo","attachment","pinned","important"];
+const NAV=[["home","🏠","Home"],["people","👥","Friends"],["post","➕","Post"],["chat","💬","Chat"],["me","👤","Profile"]];
+const MENU=[["portal","🏛️ College Portal"],["notices","📢 Notices"],["classes","🕘 Class Routine"],["exams","📝 Exam Routine"],["teachers","🎓 Teachers"],["gallery","🖼️ Gallery"],["events","🎉 Events"],["holidays","🌴 Holidays"],["notifs","🔔 Notifications"],["admin","🛡️ Admin Panel"],["settings","⚙️ Settings"]];
+
+function renderShell(){
+ root.innerHTML=`<div class="wrap"><div class="row" style="margin-bottom:12px"><div class="brand grow">TGC CONNECT</div><button class="btn ghost sm" data-go="notifs">🔔<b id="nb"></b></button><button class="btn ghost sm" data-go="menu">☰ Menu</button></div>${S.site.announcement?`<div class="card warn">${esc(S.site.announcement)}</div>`:""}<div id="view"></div></div>
+ <nav>${NAV.map(([k,i,l])=>`<button data-go="${k}">${i}<div style="font-size:11px">${l}<b id="${k==="chat"?"cb":"x"+k}"></b></div></button>`).join("")}</nav>`;
+ renderView();badges();welcome();{const h=location.hash.match(/^#profile-(\w+)/);if(h)go("profile",h[1])}
+}
+function renderView(){
+ S.vu&&S.vu();S.vu=null;const k=S.view;
+ document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.go===k||(k==="profile"&&b.dataset.go==="people")));
+ const el=$("#view");if(el)(S.views[k]||viewHome)(el);
+}
+function go(v,a){if(v==="post"){S.view="home";S.arg=null;renderView();setTimeout(()=>$("#pt")?.focus(),50);return}S.view=v;S.arg=a||null;if(v==="profile"&&a)history.replaceState(null,"","#profile-"+a);else if(location.hash.startsWith("#profile-"))history.replaceState(null,"",location.pathname+location.search);renderView();scrollTo(0,0)}
+function badges(){const n=(S.notifs||[]).filter(x=>!x.read).length,c=(S.convs||[]).reduce((a,x)=>a+((x.unread||{})[me()]||0),0);
+ const a=$("#nb"),b=$("#cb");if(a)a.textContent=n?" "+n:"";if(b)b.textContent=c?" ("+c+")":""}
+
+async function notify(to,type,text){if(!to||to===me())return;try{await F.addDoc(F.collection(db,"notifications"),{toUid:to,fromUid:me(),fromName:S.me.fullName,type,text,read:false,createdAt:F.serverTimestamp()})}catch(e){console.warn(e)}}
+const byTime=k=>(a,b)=>ms(b[k])-ms(a[k]);
+function startMore(){
+ F.getDoc(F.doc(db,"admins",me())).then(d=>{S.admin=d.exists()}).catch(()=>{});
+ S.unsubs.push(F.onSnapshot(F.query(F.collection(db,"notifications"),F.where("toUid","==",me())),s=>{S.notifs=s.docs.map(d=>({id:d.id,...d.data()})).sort(byTime("createdAt"));badges();if(S.view==="notifs")renderView()},fail));
+ S.unsubs.push(F.onSnapshot(F.query(F.collection(db,"conversations"),F.where("participants","array-contains",me())),s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()})).sort(byTime("lastAt"));badges();if(S.view==="chat"&&!S.arg)renderView()},fail));
+}
+
+/* generic modal form (admin) */
+function form(k,x){const c=k==="site"?SITE:COLL[k],o=document.createElement("div");o.className="ov";x=x||{};
+ o.innerHTML=`<form class="card modal" style="text-align:left;max-height:90vh;overflow:auto"><h2>${k==="site"||x.id?"Edit":"Add"} ${esc(c.a||c.t)}</h2><br>${c.f.map(([n,l,t])=>`<label>${l}</label>`+(t==="ta"?`<textarea name="${n}" rows="4">${esc(x[n])}</textarea>`:t==="cb"?`<input type="checkbox" name="${n}" style="width:auto" ${x[n]?"checked":""}>`:t?.startsWith("sel:")?`<select name="${n}">${t.slice(4).split(",").map(v=>`<option ${x[n]===v?"selected":""}>${v}</option>`).join("")}</select>`:`<input name="${n}" type="${t||"text"}" value="${esc(x[n])}">`)).join("")}<div class="row"><button class="btn grow">Save</button><button type="button" class="btn ghost" id="cx">Cancel</button></div></form>`;
+ document.body.append(o);o.querySelector("#cx").onclick=()=>o.remove();
+ o.onsubmit=async e=>{e.preventDefault();const d={};c.f.forEach(([n,l,t])=>{const el=e.target.elements[n];d[n]=t==="cb"?el.checked:el.value.trim()});
+  if(c.f.some(([n,l,t])=>t==="url"&&d[n]&&!/^https:\/\//.test(d[n])))return toast("Links must start with https://");
+  try{if(k==="site"){await F.setDoc(F.doc(db,"settings","site"),d,{merge:true});Object.assign(S.site,d)}
+   else if(x.id)await F.updateDoc(F.doc(db,k,x.id),d);else await F.addDoc(F.collection(db,k),{...d,createdAt:F.serverTimestamp(),by:me()});
+   toast("Saved");o.remove()}catch(er){fail(er)}};
+}
+
+/* portal pages: notices, routines, teachers, events, holidays */
+function item(k,x,full){const c=COLL[k],tl=x.title||x.name||(x.exam?x.exam+" – "+(x.subject||""):x.subject),tx=x.body||x.info||x.description||"";
+ return `<div class="card" data-i="${x.id}" ${k==="notices"&&!full?'style="cursor:pointer"':""}>${/^https:/.test(x.photo||"")?`<img class="av" style="float:right;width:64px;height:64px" src="${esc(x.photo)}" alt="" referrerpolicy="no-referrer">`:""}<b>${x.pinned?"📌 ":""}${x.important?"❗ ":""}${esc(tl)}</b>
+ <div class="mut">${c.f.filter(f=>!SKIP.includes(f[0])&&x[f[0]]).map(f=>esc(f[1])+": "+esc(x[f[0]])).join(" · ")}${k==="notices"?" · "+ago(x.createdAt):""}</div>
+ ${tx?`<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px">${esc(full||tx.length<140?tx:tx.slice(0,140)+"…")}</p>`:""}
+ ${/^https:/.test(x.attachment||"")?`<a style="color:#8ab4ff" href="${esc(x.attachment)}" target="_blank" rel="noopener">📎 Open attachment</a>`:""}
+ ${S.admin?'<div class="post-actions"><button data-ed>✏️ Edit</button><button data-rm>🗑 Delete</button></div>':""}</div>`}
+const viewColl=k=>el=>{const c=COLL[k];let L=[];
+ el.innerHTML=`<div class="row"><h2 class="grow">${c.t}</h2>${S.admin?'<button class="btn sm" id="ad">+ Add</button>':""}</div>${k==="classes"?'<div class="row" style="margin-top:8px"><input id="fd" placeholder="Department"><input id="fb" placeholder="Batch"></div>':""}<div id="ls"><div class="sp"></div></div>`;
+ const draw=()=>{let l=L;
+  if(k==="classes"){const d=$("#fd").value.toLowerCase(),b=$("#fb").value.toLowerCase();l=l.filter(x=>(x.department||"").toLowerCase().includes(d)&&(x.batch||"").toLowerCase().includes(b))}
+  const one=k==="notices"&&S.arg&&L.find(x=>x.id===S.arg);
+  $("#ls").innerHTML=one?`<button class="btn ghost sm" data-bk>← All notices</button><br><br>${item(k,one,true)}`:l.length?l.map(x=>item(k,x)).join(""):`<div class="card mut" style="text-align:center">Nothing published yet.${S.admin?"":" Check back soon."}</div>`};
+ S.vu=F.onSnapshot(F.collection(db,k),s=>{L=s.docs.map(d=>({id:d.id,...d.data()})).sort(c.sort);draw()},fail);
+ if(S.admin)$("#ad").onclick=()=>form(k);
+ if(k==="classes")["#fd","#fb"].forEach(s=>$(s).oninput=draw);
+ $("#ls").onclick=async e=>{if(e.target.closest("[data-bk]")){S.arg=null;return draw()}
+  const cd=e.target.closest("[data-i]");if(!cd)return;const x=L.find(y=>y.id===cd.dataset.i);
+  if(e.target.closest("[data-ed]"))form(k,x);
+  else if(e.target.closest("[data-rm]")){if(confirm("Delete permanently?"))try{await F.deleteDoc(F.doc(db,k,x.id));S.arg=null}catch(er){fail(er)}}
+  else if(k==="notices"&&!S.arg&&!e.target.closest("a")){S.arg=x.id;draw()}};
+};
+
+/* menu, settings */
+function viewMenu(el,only){el.innerHTML=`<h2>${only?"College Portal":"Menu"}</h2><br>`+MENU.filter(([k])=>k!=="admin"||S.admin).filter(([k])=>!only||only.includes(k)).map(([k,l])=>`<button class="card btn ghost" style="width:100%;text-align:left" data-go="${k}">${l}</button>`).join("")}
+const viewPortal=el=>viewMenu(el,["notices","classes","exams","teachers","events","holidays","gallery"]);
+const viewSettings=el=>{viewMe(el);el.insertAdjacentHTML("beforeend",'<br><button class="btn ghost" style="width:100%" data-rw>Show welcome popup again</button>')};
+
+/* profile */
+async function toggleFollow(t){const ref=F.doc(db,"follows",me()+"_"+t);
+ try{S.following.has(t)?await F.deleteDoc(ref):(await F.setDoc(ref,{followerId:me(),followeeId:t,createdAt:F.serverTimestamp()}),notify(t,"follow","started following you"))}catch(e){fail(e)}}
+function viewProfile(el){
+ const pid=S.arg||me(),mine=pid===me(),tok=S.pt=(S.pt||0)+1;
+ el.innerHTML='<div class="sp"></div>';
+ (async()=>{
+  let p=mine?S.me:S.people.find(x=>x.uid===pid);
+  if(!p)try{const d=await F.getDoc(F.doc(db,"users",pid));p=d.exists()?d.data():null}catch(e){fail(e)}
+  if(tok!==S.pt||!["me","profile"].includes(S.view))return;
+  if(!p||p.status==="banned"){el.innerHTML='<div class="card mut" style="text-align:center">This profile is not available.</div>';return}
+  const cov=/^https:\/\//.test(p.coverURL||"")?`url("${esc(p.coverURL)}") center/cover`:"linear-gradient(135deg,#7c3aed,#2563eb)";
+  const big=av(p.photoURL,p.fullName).replace('class="av"','class="av" style="width:88px;height:88px;font-size:32px;border:4px solid #0a0e27"');
+  const row=(l,v)=>v?`<div class="row" style="align-items:flex-start;margin:6px 0"><span class="mut" style="width:90px;flex:none">${l}</span><span style="overflow-wrap:anywhere">${v}</span></div>`:"";
+  const joined=p.createdAt?.toDate?p.createdAt.toDate().toLocaleDateString(undefined,{year:"numeric",month:"long"}):"";
+  el.innerHTML=`<div class="card" style="padding:0;overflow:hidden"><div style="height:130px;background:${cov}"></div><div style="padding:0 14px 14px"><div style="margin-top:-44px">${big}</div>
+  <h2 style="margin-top:6px">${esc(p.fullName)}</h2><div class="mut">${p.nickname?"@"+esc(p.nickname)+" · ":""}${esc(p.collegeName||"")}</div><div class="mut">${esc(p.department)} · Batch ${esc(p.batch)}</div>
+  ${p.bio?`<p style="margin:10px 0;overflow-wrap:anywhere;white-space:pre-wrap">${esc(p.bio)}</p>`:""}
+  <div class="row" style="margin:12px 0;gap:22px"><div><b id="fr">–</b> <span class="mut">followers</span></div><div><b id="fg">–</b> <span class="mut">following</span></div><div><b id="pc">–</b> <span class="mut">posts</span></div></div>
+  <div class="row">${mine?'<button class="btn grow" id="ep">Edit profile</button><button class="btn ghost" data-go="settings">⚙️</button>':`<button class="btn grow ${S.following.has(pid)?"ghost":""}" id="fl">${S.following.has(pid)?"Unfollow":"Follow"}</button><button class="btn ghost grow" data-m="${pid}">💬 Message</button>`}<button class="btn ghost" id="sp" title="Share profile">↗</button></div></div></div>
+  <div class="card"><h3 style="margin-bottom:6px">About</h3>${row("College",esc(p.collegeName||""))}${row("Department",esc(p.department))}${row("Class",esc(p.className||""))}${row("Batch",esc(p.batch))}${row("Roll",esc(p.roll||""))}${row("Joined",esc(joined))}${/^https:\/\//.test(p.facebook||"")?row("Facebook",`<a style="color:#8ab4ff" href="${esc(p.facebook)}" target="_blank" rel="noopener">Open profile</a>`):""}</div>
+  <h3 style="margin:6px 0">Gallery</h3><div id="pg" style="margin-bottom:12px"></div><h3 style="margin:6px 0">Posts</h3><div id="pp"><div class="sp"></div></div>`;
+  const cnt=(f,sel)=>F.getCountFromServer(F.query(F.collection(db,"follows"),F.where(f,"==",pid))).then(c=>{const e=$(sel);if(e)e.textContent=c.data().count}).catch(()=>{});
+  cnt("followeeId","#fr");cnt("followerId","#fg");
+  if(mine)$("#ep").onclick=()=>renderProfileForm(true);else $("#fl").onclick=()=>toggleFollow(pid);
+  $("#sp").onclick=async()=>{const u=location.href.split("#")[0]+"#profile-"+pid;navigator.share?navigator.share({title:p.fullName+" on TGC Connect",url:u}).catch(()=>{}):(await navigator.clipboard.writeText(u),toast("Profile link copied"))};
+  const u1=F.onSnapshot(F.query(F.collection(db,"posts"),F.where("authorId","==",pid)),s=>{const L=s.docs.map(d=>({id:d.id,...d.data()})).sort(byTime("createdAt")),b=$("#pp");if(!b)return;
+   const c=$("#pc");if(c)c.textContent=L.length;
+   b.innerHTML=L.length?L.map(x=>`<div class="card"><div class="mut">${ago(x.createdAt)}${x.editedAt?" · edited":""} · ♥ ${(x.likes||[]).length}</div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px">${esc(x.text)}</p></div>`).join(""):`<div class="card mut" style="text-align:center">${mine?"You haven't":"No"} posts yet.</div>`},fail);
+  const u2=F.onSnapshot(F.query(F.collection(db,"gallery"),F.where("authorId","==",pid)),s=>{const L=s.docs.map(d=>d.data()).filter(x=>/^https:/.test(x.url||"")),b=$("#pg");if(!b)return;
+   b.innerHTML=L.length?`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${L.map(x=>x.type==="video"?`<video src="${esc(x.url)}" controls style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px"></video>`:`<img src="${esc(x.url)}" alt="${esc(x.caption||"")}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`).join("")}</div>`:'<div class="card mut" style="text-align:center">No photos or videos yet.</div>'},fail);
+  S.vu=()=>{u1();u2()};
+ })();
+}
+
+/* comments, replies */
+async function comments(card,pid){let b=card.querySelector(".cm");if(b){b.remove();return}
+ b=document.createElement("div");b.className="cm";card.append(b);
+ const p=S.posts.find(x=>x.id===pid),col=F.collection(db,"posts",pid,"comments");let L=[],rp=null;
+ const row=(c,r)=>`<div style="margin:8px 0 0 ${r?24:0}px" data-cid="${c.id}"><b data-p="${c.authorId}" style="cursor:pointer">${esc(c.authorName)}</b> <span class="mut">${ago(c.createdAt)}</span><div style="overflow-wrap:anywhere">${esc(c.text)}</div><div class="mut">${r?"":'<a data-rp>Reply</a> '}${c.authorId===me()||p?.authorId===me()||S.admin?"<a data-dc>Delete</a>":""}</div></div>`;
+ const load=async()=>{try{L=(await F.getDocs(F.query(col,F.orderBy("createdAt","asc")))).docs.map(d=>({id:d.id,...d.data()}))}catch(e){return fail(e)}
+  b.innerHTML=(L.filter(c=>!c.parentId).map(c=>row(c)+L.filter(r=>r.parentId===c.id).map(r=>row(r,1)).join("")).join("")||'<p class="mut">No comments yet.</p>')+'<div class="row" style="margin-top:8px"><input id="ci" maxlength="500" placeholder="Write a comment" style="margin:0"><button class="btn sm" data-sc>Send</button></div>';rp=null};
+ b.onclick=async e=>{const cid=e.target.closest("[data-cid]")?.dataset.cid;
+  try{if(e.target.closest("[data-rp]")){rp=cid;const i=b.querySelector("#ci");i.placeholder="Write a reply";i.focus()}
+   else if(e.target.closest("[data-dc]")){if(!confirm("Delete this comment?"))return;for(const r of L.filter(r=>r.parentId===cid))await F.deleteDoc(F.doc(col,r.id));await F.deleteDoc(F.doc(col,cid));load()}
+   else if(e.target.closest("[data-sc]")){const i=b.querySelector("#ci"),t=i.value.trim();if(!t)return;const par=L.find(c=>c.id===rp);
+    await F.addDoc(col,{authorId:me(),authorName:S.me.fullName,text:t,parentId:rp||null,createdAt:F.serverTimestamp()});
+    notify(par?par.authorId:p?.authorId,par?"reply":"comment",par?"replied to your comment":"commented on your post");load()}}catch(er){fail(er)}};
+ load();
+}
+
+/* messenger */
+const cidOf=(a,b)=>[a,b].sort().join("_");
+async function openChat(u){const o=S.people.find(p=>p.uid===u),id=cidOf(me(),u);
+ try{await F.setDoc(F.doc(db,"conversations",id),{participants:[me(),u],names:{[me()]:S.me.fullName,[u]:o?.fullName||"Student"},photos:{[me()]:S.me.photoURL||"",[u]:o?.photoURL||""}},{merge:true})}catch(e){return fail(e)}
+ go("chat",id)}
+function viewChat(el){
+ if(!S.arg){el.innerHTML=`<h2>Messenger</h2><br>`+(S.convs.length?S.convs.map(c=>{const o=c.participants.find(x=>x!==me()),u=(c.unread||{})[me()]||0;
+  return `<div class="card row" data-go="chat" data-arg="${c.id}" style="cursor:pointer">${av(c.photos?.[o],c.names?.[o])}<div class="grow"><b>${esc(c.names?.[o]||"Student")}</b><div class="mut" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.lastMessage||"Say hello")}</div></div><div class="mut">${c.lastAt?ago(c.lastAt):""}${u?` <b style="color:#ff6b9a">${u}</b>`:""}</div></div>`}).join(""):'<div class="card mut" style="text-align:center">No conversations yet. Open Friends and tap Message.</div>');return}
+ const id=S.arg,o=id.split("_").find(x=>x!==me()),pr=S.people.find(p=>p.uid===o)||{};
+ el.innerHTML=`<div class="row"><button class="btn ghost sm" data-go="chat">←</button><b class="grow">${esc(pr.fullName||"Chat")}</b></div><div id="ms" style="height:calc(100vh - 290px);min-height:200px;overflow:auto;padding:10px 0"></div><div class="row"><input id="mi" maxlength="1000" placeholder="Message" style="margin:0"><button class="btn" id="sd">Send</button></div>`;
+ S.vu=F.onSnapshot(F.query(F.collection(db,"conversations",id,"messages"),F.orderBy("createdAt","asc"),F.limit(200)),s=>{const m=$("#ms");if(!m)return;
+  m.innerHTML=s.docs.length?s.docs.map(d=>{const x=d.data(),mine=x.senderId===me();return `<div style="display:flex;justify-content:${mine?"flex-end":"flex-start"};margin:4px 0"><div style="max-width:80%;padding:8px 12px;border-radius:14px;background:${mine?"#4b3fd6":"#ffffff14"};overflow-wrap:anywhere">${esc(x.text)}<div class="mut" style="font-size:11px">${ago(x.createdAt)}${mine?` <a data-dm="${d.id}" style="cursor:pointer">delete</a>`:""}</div></div></div>`}).join(""):'<p class="mut" style="text-align:center">No messages yet.</p>';
+  m.scrollTop=m.scrollHeight;
+  if(((S.convs.find(c=>c.id===id)||{}).unread||{})[me()])F.updateDoc(F.doc(db,"conversations",id),{["unread."+me()]:0}).catch(()=>{})},fail);
+ $("#ms").onclick=async e=>{const d=e.target.closest("[data-dm]")?.dataset.dm;if(d&&confirm("Delete this message for everyone?"))try{await F.deleteDoc(F.doc(db,"conversations",id,"messages",d))}catch(er){fail(er)}};
+ const send=async()=>{const t=$("#mi").value.trim();if(!t)return;$("#mi").value="";
+  try{await F.addDoc(F.collection(db,"conversations",id,"messages"),{senderId:me(),text:t,createdAt:F.serverTimestamp()});
+   await F.updateDoc(F.doc(db,"conversations",id),{lastMessage:t.slice(0,80),lastAt:F.serverTimestamp(),["unread."+o]:F.increment(1)});notify(o,"message","sent you a message")}catch(e){fail(e)}};
+ $("#sd").onclick=send;$("#mi").onkeydown=e=>{if(e.key==="Enter")send()};
+}
+
+/* notifications */
+function viewNotifs(el){const L=S.notifs||[];
+ el.innerHTML=`<div class="row"><h2 class="grow">Notifications</h2>${L.some(x=>!x.read)?'<button class="btn sm" id="ma">Mark all read</button>':""}</div><br>`+(L.length?L.map(n=>`<div class="card" data-n="${n.id}" style="cursor:pointer;${n.read?"opacity:.65":"border-color:#7c3aed"}"><b>${esc(n.fromName)}</b> ${esc(n.text)}<div class="mut">${ago(n.createdAt)}</div></div>`).join(""):'<div class="card mut" style="text-align:center">You are all caught up.</div>');
+ const rd=n=>F.updateDoc(F.doc(db,"notifications",n.id),{read:true}).catch(()=>{});
+ if($("#ma"))$("#ma").onclick=()=>L.filter(x=>!x.read).forEach(rd);
+ el.onclick=e=>{const c=e.target.closest("[data-n]");if(!c)return;const n=L.find(x=>x.id===c.dataset.n);rd(n);
+  n.type==="follow"?go("profile",n.fromUid):n.type==="message"?go("chat",cidOf(me(),n.fromUid)):go("home")};
+}
+
+/* gallery (uploads disabled until Storage exists; lists items that have https URLs) */
+const GC=["College Memories","Campus","Tour","Event","Videos"];
+function viewGallery(el){let L=[],cat="All";
+ el.innerHTML=`<div class="row"><h2 class="grow">Gallery</h2><button class="btn sm" id="up">Upload</button></div><div class="row" style="flex-wrap:wrap;margin:8px 0" id="ct">${["All",...GC].map(c=>`<button class="btn ghost sm" data-c="${c}">${c}</button>`).join("")}</div><div id="gl"></div>`;
+ const draw=()=>{const l=L.filter(x=>/^https:/.test(x.url||"")&&(cat==="All"||x.category===cat));
+  $("#gl").innerHTML=l.length?`<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">${l.map(x=>`<div class="card" style="padding:8px" data-i="${x.id}">${x.type==="video"?`<video src="${esc(x.url)}" controls style="width:100%;border-radius:12px"></video>`:`<img src="${esc(x.url)}" alt="" style="width:100%;border-radius:12px">`}<div class="mut">${esc(x.caption||"")}</div><div class="post-actions"><button data-gl="l">${(x.likes||[]).includes(me())?"♥":"♡"} ${(x.likes||[]).length}</button><button data-gl="s">↗</button>${x.authorId===me()||S.admin?'<button data-gl="d">🗑</button>':""}</div></div>`).join("")}</div>`:`<div class="card mut" style="text-align:center">No ${cat==="All"?"memories":esc(cat.toLowerCase())} yet. Uploads open when Firebase Storage is enabled.</div>`};
+ S.vu=F.onSnapshot(F.collection(db,"gallery"),s=>{L=s.docs.map(d=>({id:d.id,...d.data()})).sort(byTime("createdAt"));draw()},fail);
+ $("#ct").onclick=e=>{const c=e.target.closest("[data-c]");if(c){cat=c.dataset.c;draw()}};
+ $("#up").onclick=()=>{const o=document.createElement("div");o.className="ov";o.innerHTML=`<div class="card modal" style="text-align:left"><h2>Upload to gallery</h2><br><label>Category</label><select disabled>${GC.map(c=>`<option>${c}</option>`).join("")}</select><label>Photo or video</label><input type="file" accept="image/*,video/*" disabled><label>Caption</label><input disabled><div class="card warn mut">Uploads are temporarily unavailable. They will work once Firebase Storage is enabled.</div><button class="btn ghost" style="width:100%" id="cx">Close</button></div>`;document.body.append(o);o.querySelector("#cx").onclick=()=>o.remove()};
+ $("#gl").onclick=async e=>{const a=e.target.closest("[data-gl]")?.dataset.gl,id=e.target.closest("[data-i]")?.dataset.i;if(!a)return;const x=L.find(y=>y.id===id),ref=F.doc(db,"gallery",id);
+  try{if(a==="l")await F.updateDoc(ref,{likes:(x.likes||[]).includes(me())?F.arrayRemove(me()):F.arrayUnion(me())});
+   if(a==="s")navigator.share?navigator.share({title:"TGC Connect",url:x.url}).catch(()=>{}):(await navigator.clipboard.writeText(x.url),toast("Link copied"));
+   if(a==="d"&&confirm("Delete this upload?"))await F.deleteDoc(ref)}catch(er){fail(er)}};
+}
+
+/* admin dashboard (UI gate only; Firestore rules enforce the real permission) */
+function viewAdmin(el){
+ if(!S.admin){el.innerHTML='<div class="card warn">This area is for authorized admins only.</div>';return}
+ el.innerHTML=`<h2>Admin Panel</h2><div class="row" id="st" style="flex-wrap:wrap;margin:10px 0"></div><div class="row" style="flex-wrap:wrap;margin-bottom:12px"><button class="btn sm" id="ps">Popup &amp; site settings</button>${["notices","classes","exams","teachers","events","holidays"].map(k=>`<button class="btn ghost sm" data-go="${k}">${COLL[k].t}</button>`).join("")}</div>
+ <h3>Reports</h3><div id="rp"><div class="sp"></div></div><h3 style="margin-top:14px">Users</h3><input id="uq" placeholder="Search users"><div id="ul"></div>`;
+ ["users","posts","reports","notices","gallery"].forEach(n=>F.getCountFromServer(F.collection(db,n)).then(c=>{$("#st")?.insertAdjacentHTML("beforeend",`<div class="card grow" style="margin:0"><b style="font-size:22px">${c.data().count}</b><div class="mut">${n}</div></div>`)}).catch(()=>{}));
+ $("#ps").onclick=()=>form("site",{popupEnabled:true,...S.site});
+ S.vu=F.onSnapshot(F.collection(db,"reports"),s=>{const r=$("#rp");if(!r)return;r.innerHTML=s.docs.length?s.docs.map(d=>{const x=d.data();return `<div class="card" data-r="${d.id}" data-p="${esc(x.postId)}"><div class="mut">Reported by ${esc(x.reporterName)}</div><p style="overflow-wrap:anywhere">${esc(x.postText||"")}</p><div class="post-actions"><button data-ra="post">Delete post</button><button data-ra="dis">Dismiss</button></div></div>`}).join(""):'<div class="card mut">No reports.</div>'},fail);
+ $("#rp").onclick=async e=>{const a=e.target.closest("[data-ra]")?.dataset.ra,c=e.target.closest("[data-r]");if(!a)return;
+  try{if(a==="post"&&confirm("Delete the reported post?"))await F.deleteDoc(F.doc(db,"posts",c.dataset.p));if(a==="dis"||a==="post")await F.deleteDoc(F.doc(db,"reports",c.dataset.r))}catch(er){fail(er)}};
+ const draw=()=>{const q=$("#uq").value.toLowerCase();$("#ul").innerHTML=S.people.filter(p=>(p.fullName+" "+(p.nickname||"")+" "+p.batch).toLowerCase().includes(q)).map(p=>`<div class="card" data-u2="${p.uid}"><b>${esc(p.fullName)}</b> <span class="mut">${esc(p.department)} · ${esc(p.batch)} · ${esc(p.status||"active")}</span><div class="post-actions"><button data-s="active">Unban</button><button data-s="suspended">Suspend</button><button data-s="banned">Ban</button><button data-s="del">Delete profile</button></div></div>`).join("")||'<div class="card mut">No users.</div>'};
+ draw();$("#uq").oninput=draw;
+ $("#ul").onclick=async e=>{const s=e.target.closest("[data-s]")?.dataset.s,u=e.target.closest("[data-u2]")?.dataset.u2;if(!s||u===me())return s&&toast("You cannot change your own account here");
+  try{if(s==="del"){if(!confirm("Delete this profile permanently? Their Google sign-in account remains."))return;await F.deleteDoc(F.doc(db,"users",u))}else{if(!confirm("Set status to "+s+"?"))return;await F.updateDoc(F.doc(db,"users",u),{status:s});S.people.find(p=>p.uid===u).status=s;draw()}toast("Done")}catch(er){fail(er)}};
+}
+
+/* gallery-free event delegation: nav, post actions, messaging, profiles */
+document.addEventListener("click",async e=>{
+ const g=e.target.closest("[data-go]");if(g){go(g.dataset.go,g.dataset.arg);return}
+ if(e.target.closest("[data-rw]")){sessionStorage.removeItem("tgc_welcome");welcome();return}
+ const m=e.target.closest("[data-m]");if(m){openChat(m.dataset.m);return}
+ const p=e.target.closest("[data-p]");if(p&&!p.closest("[data-r]")){go("profile",p.dataset.p);return}
+ const x=e.target.closest("[data-x]");if(!x)return;
+ const card=x.closest("[data-id]"),id=card.dataset.id,po=S.posts.find(y=>y.id===id),url=location.href.split("#")[0]+"#post-"+id;
+ try{if(x.dataset.x==="c")comments(card,id);
+  if(x.dataset.x==="s")navigator.share?navigator.share({title:"TGC Connect post",text:po.text.slice(0,100),url}).catch(()=>{}):(await navigator.clipboard.writeText(url),toast("Link copied"));
+  if(x.dataset.x==="r"){const why=prompt("Why are you reporting this post?");if(why){await F.addDoc(F.collection(db,"reports"),{postId:id,postText:po.text.slice(0,200),postAuthorId:po.authorId,reporterId:me(),reporterName:S.me.fullName,reason:why.slice(0,200),createdAt:F.serverTimestamp()});toast("Report sent to admins")}}}catch(er){fail(er)}
+});
+S.views={home:viewHome,people:viewPeople,me:el=>{S.arg=null;viewProfile(el)},profile:viewProfile,chat:viewChat,menu:viewMenu,portal:viewPortal,notifs:viewNotifs,gallery:viewGallery,admin:viewAdmin,settings:viewSettings,...Object.fromEntries(Object.keys(COLL).map(k=>[k,viewColl(k)]))};
+
+</script></body></html>

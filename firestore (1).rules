@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function active() {
+      return signedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Admins are created manually in the Firebase console (no client access).
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Public site settings (welcome popup etc.). Only admins can change.
+    match /settings/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0 && request.resource.data.fullName.size() <= 60;
+      allow update: if (request.auth.uid == uid && active()
+        && !changed().hasAny(['uid','status','createdAt']))
+        || isAdmin();
+      allow delete: if request.auth.uid == uid || isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow read: if signedIn();
+      allow create: if active() && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && request.resource.data.likes == [];
+      allow update: if active() && (
+        (resource.data.authorId == request.auth.uid && changed().hasOnly(['text','editedAt']))
+        || changed().hasOnly(['likes']));
+      allow delete: if resource.data.authorId == request.auth.uid || isAdmin();
+    }
+
+    match /follows/{id} {
+      allow read: if signedIn();
+      allow create: if active()
+        && request.resource.data.followerId == request.auth.uid
+        && request.resource.data.followeeId != request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.followeeId;
+      allow delete: if resource.data.followerId == request.auth.uid || isAdmin();
+      allow update: if false;
+    }
+
+    match /posts/{postId}/comments/{cid} {
+      allow read: if signedIn();
+      allow create: if active() && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500;
+      allow delete: if signedIn() && (resource.data.authorId == request.auth.uid
+        || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid || isAdmin());
+      allow update: if false;
+    }
+
+    match /reports/{id} {
+      allow create: if active() && request.resource.data.reporterId == request.auth.uid;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // Official college content: everyone signed in can read, only admins write.
+    match /{coll}/{id} {
+      allow read: if signedIn() && coll in ['notices','classes','exams','teachers','events','holidays'];
+      allow write: if isAdmin() && coll in ['notices','classes','exams','teachers','events','holidays'];
+    }
+
+    match /gallery/{id} {
+      allow read: if signedIn();
+      allow create: if active() && request.resource.data.authorId == request.auth.uid;
+      allow update: if active() && (resource.data.authorId == request.auth.uid || changed().hasOnly(['likes']) || isAdmin());
+      allow delete: if resource.data.authorId == request.auth.uid || isAdmin();
+    }
+
+    // Chat: only the two participants. Conversation id = sorted UIDs joined by "_".
+    match /conversations/{cid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if active() && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2 && cid.matches('.*' + request.auth.uid + '.*');
+      allow update: if active() && request.auth.uid in resource.data.participants
+        && request.resource.data.participants == resource.data.participants;
+      allow delete: if false;
+      match /messages/{mid} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.participants;
+        allow create: if active() && request.resource.data.senderId == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(cid)).data.participants
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000;
+        allow delete: if resource.data.senderId == request.auth.uid;
+        allow update: if false;
+      }
+    }
+
+    match /notifications/{id} {
+      allow read, delete: if signedIn() && resource.data.toUid == request.auth.uid;
+      allow create: if active() && request.resource.data.fromUid == request.auth.uid && request.resource.data.toUid != request.auth.uid;
+      allow update: if signedIn() && resource.data.toUid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+
+    // Everything else is denied by default.
+  }
+}
