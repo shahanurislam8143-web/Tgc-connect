@@ -1,0 +1,41 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() { return request.auth != null; }
+    function roleOf() {
+      return firestore.exists(/databases/(default)/documents/roles/$(request.auth.uid))
+        ? firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.role : 'student';
+    }
+    function isSuper() { return signedIn() && roleOf() == 'superadmin'; }
+    function isStaff() { return signedIn() && roleOf() in ['superadmin', 'moderator']; }
+    function image(mb) { return request.resource.contentType.matches('image/(jpeg|png|webp)') && request.resource.size < mb * 1024 * 1024; }
+    function video(mb) { return request.resource.contentType.matches('video/(mp4|webm|quicktime)') && request.resource.size < mb * 1024 * 1024; }
+
+    // Profile and cover photos: owner writes, signed-in users read
+    match /users/{uid}/{file} {
+      allow read: if true;
+      allow write: if signedIn() && request.auth.uid == uid && image(8);
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Post media (used when the feed is added)
+    match /posts/{uid}/{file} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid && (image(8) || video(50));
+      allow delete: if signedIn() && (request.auth.uid == uid || isStaff());
+    }
+
+    // Chat photos
+    match /chats/{chatId}/{file} {
+      allow read: if signedIn();
+      allow write: if signedIn() && image(8);
+    }
+
+    // Welcome screen admin photo, logos, college and teacher images
+    match /settings/{file} { allow read: if true; allow write: if isSuper() && image(8); }
+    match /colleges/{allPaths=**} { allow read: if true; allow write: if isStaff() && image(8); }
+
+    match /{allPaths=**} { allow read, write: if false; }
+  }
+}

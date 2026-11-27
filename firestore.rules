@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function roleOf(uid) {
+      return exists(/databases/$(database)/documents/roles/$(uid))
+        ? get(/databases/$(database)/documents/roles/$(uid)).data.role : 'student';
+    }
+    function isSuper() { return signedIn() && roleOf(request.auth.uid) == 'superadmin'; }
+    function isStaff() { return signedIn() && roleOf(request.auth.uid) in ['superadmin', 'moderator']; }
+    function untouched(keys) { return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys); }
+
+    // Roles: readable by the owner; writable only by a Super Admin.
+    // The first Super Admin is created once with the Admin SDK or Firebase Console (see setup guide).
+    match /roles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow write: if isSuper();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'student'
+        && request.resource.data.verified == false
+        && request.resource.data.status == 'active'
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80;
+      allow update: if signedIn() && request.auth.uid == uid
+        && untouched(['role', 'verified', 'status', 'email', 'createdAt']);
+      // Staff may verify and suspend/ban, but never touch role.
+      allow update: if isStaff() && untouched(['role', 'email', 'createdAt']);
+      allow delete: if signedIn() && (request.auth.uid == uid || isSuper());
+    }
+
+    // Public site settings (welcome screen, branding): anyone reads, Super Admin writes.
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isSuper();
+    }
+
+    // Posts and comments (used when the feed is added)
+    match /posts/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.authorId == request.auth.uid;
+      allow update: if signedIn() && (resource.data.authorId == request.auth.uid || isStaff());
+      allow delete: if signedIn() && (resource.data.authorId == request.auth.uid || isStaff());
+      match /comments/{cid} {
+        allow read: if signedIn();
+        allow create: if signedIn() && request.resource.data.authorId == request.auth.uid;
+        allow update, delete: if signedIn() && (resource.data.authorId == request.auth.uid || isStaff());
+      }
+    }
+
+    // College directory: public read, staff write
+    match /colleges/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+      match /{sub}/{docId} {
+        allow read: if true;
+        allow write: if isStaff();
+      }
+    }
+
+    // Private chats: participants only
+    match /chats/{chatId} {
+      allow read, update: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.auth.uid in request.resource.data.members;
+      match /messages/{mid} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+        allow create: if signedIn() && request.resource.data.senderId == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+      }
+    }
+
+    match /reports/{id} {
+      allow create: if signedIn() && request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if isStaff();
+    }
+
+    match /notifications/{id} {
+      allow read, update, delete: if signedIn() && resource.data.toUid == request.auth.uid;
+      allow create: if signedIn();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
